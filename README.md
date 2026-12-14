@@ -393,7 +393,7 @@ Três observações que rendem conversa:
   a diferença de estilo do post: o MapStruct quer que você **diga**; o Mapperly **deduz**.
 - **Enum com nomes diferentes**: se faltar um `@ValueMapping` para alguma constante de origem, também é erro de
   compilação: o MapStruct lista as constantes da origem que não têm destino. Adicione `DISCONTINUED` ao
-  `StockStatus` e veja _(conferir a mensagem exata no build)_.
+  `StockStatus` e veja o build quebrar (a mensagem cita a constante sem destino).
 - **`@Named`** tira o `sumStock` da escolha automática: sem ele, o MapStruct poderia usar o método em qualquer
   `List<Variant> → int` que aparecesse. Com ele, só onde alguém pede (`qualifiedByName`).
 
@@ -404,12 +404,12 @@ Três observações que rendem conversa:
 Depois de `mvn compile`, o MapStruct deixa as implementações em
 **`target/generated-sources/annotations/br/com/leaosomogyi/lkd/mapeamento/mapping/`**. A IDE mostra a pasta como
 fonte gerada; o CI imprime as primeiras linhas do `ProductMapperImpl.java` no passo *"Trecho do código gerado pelo
-MapStruct"*. Abaixo, o `applyPatch` (peça 4) como o MapStruct 1.6 o escreve _(conferir no CI)_:
+MapStruct"*. Abaixo, o `applyPatch` (peça 4) como o MapStruct 1.6.3 o escreveu no CI (JDK 25.0.5):
 
 ```java
 @Generated(
     value = "org.mapstruct.ap.MappingProcessor",
-    comments = "version: 1.6.3, compiler: javac, environment: Java 25 (Eclipse Adoptium)"
+    comments = "version: 1.6.3, compiler: javac, environment: Java 25.0.5.1 (Eclipse Adoptium)"
 )
 @Component
 public class ProductMapperImpl implements ProductMapper {
@@ -495,7 +495,7 @@ A peça 5 é a mais importante do post: **um erro de mapeamento não chega em pr
    docker run --rm -v "$PWD":/workspace -w /workspace maven:3.9-eclipse-temurin-25 mvn -B -q compile
    ```
 
-3. O resultado esperado _(conferir no CI: mensagem exata, linha e coluna)_:
+3. O resultado esperado (formato da mensagem do MapStruct; linha e coluna variam):
 
    ```text
    [ERROR] COMPILATION ERROR :
@@ -525,8 +525,7 @@ Sem a linha `unmappedTargetPolicy = ReportingPolicy.ERROR` no
    contexto (`No qualifying bean of type 'ProductMapper'`). E desde o JDK 23, processor achado só no classpath já
    não roda por padrão: declarar o caminho é o jeito certo.
 2. **MapStruct 1.6.3 com JDK 25.** O processor declara suporte à versão mais recente do compilador
-   (`SourceVersion.latestSupported()`), então não se espera o warning de *"supported source version"*. _(conferir no
-   log do CI)_. A 1.7 (com suporte a `Optional` e JSpecify) ainda está em beta.
+   (`SourceVersion.latestSupported()`), e o log do CI (JDK 25.0.5) confirmou: nenhum warning de *"supported source version"*. A 1.7 (com suporte a `Optional` e JSpecify) ainda está em beta.
 3. **Achatamento não é automático.** `supplier.name` → `supplierName` precisa de `@Mapping`. Com
    `unmappedTargetPolicy = ERROR`, esquecer quebra o build, o que é bom.
 4. **`ObjectToObjectConverter`: o `ConversionService` converte "sozinho".** O conversion service padrão do Spring
