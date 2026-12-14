@@ -8,7 +8,7 @@ import br.com.leaosomogyi.lkd.mapeamento.web.ApiKeyInterceptor;
 
 /**
  * Registro do {@link ApiKeyInterceptor} em {@code /api/products/**} (ele mesmo decide: só POST/PUT/PATCH/DELETE
- * exigem a chave). {@code /api/mapping/**}, {@code /swagger*} e {@code /openapi/**} ficam livres.
+ * exigem a chave). {@code /api/mapping/**}, {@code /api/diagnostics/**}, {@code /health}, {@code /swagger*} e {@code /openapi/**} ficam livres.
  */
 @Configuration(proxyBeanMethods = false)
 public class WebConfig implements WebMvcConfigurer {

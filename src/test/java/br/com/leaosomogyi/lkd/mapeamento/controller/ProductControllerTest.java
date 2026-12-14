@@ -338,10 +338,11 @@ class ProductControllerTest {
     }
 
     @Test
-    void healthReturnsUpAndTheStack() throws Exception {
+    void healthReturnsUpTheStackAndTheMapper() throws Exception {
         mvc.perform(get("/health"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"))
-                .andExpect(jsonPath("$.stack").value("spring-boot-4"));
+                .andExpect(jsonPath("$.stack").value("spring-boot-4"))
+                .andExpect(jsonPath("$.mapper").value("mapstruct"));
     }
 }

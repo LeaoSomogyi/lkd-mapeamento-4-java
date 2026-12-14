@@ -56,6 +56,17 @@ class OpenApiTest extends AbstractApplicationTest {
     }
 
     @Test
+    void diagnosticsAreDocumentedUnderTheirOwnTagWithoutAuth() throws Exception {
+        mvc.perform(get("/openapi/v1.json"))
+                .andExpect(jsonPath("$.paths['/api/diagnostics/memory'].get.tags[0]").value("Diagnostics"))
+                .andExpect(jsonPath("$.paths['/api/diagnostics/mapping-cost'].get.tags[0]").value("Diagnostics"))
+                .andExpect(jsonPath("$.paths['/api/diagnostics/mapping-cost'].get.parameters[?(@.name == 'iterations')]").exists())
+                .andExpect(jsonPath("$.paths['/api/diagnostics/memory'].get.security").doesNotExist())
+                .andExpect(jsonPath("$.components.schemas.MemorySnapshot.properties", hasKey("rssBytes")))
+                .andExpect(jsonPath("$.components.schemas.MappingCost.properties", hasKey("bytesPerOp")));
+    }
+
+    @Test
     void shapeParameterIsDocumented() throws Exception {
         mvc.perform(get("/openapi/v1.json"))
                 .andExpect(jsonPath("$.paths['/api/products/{id}'].get.parameters[?(@.name == 'shape')]").exists());
