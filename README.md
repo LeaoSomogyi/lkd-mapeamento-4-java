@@ -853,7 +853,68 @@ docker compose --profile perf run --rm k6
 
 ### Resultados
 
-_(preenchido após a validação local)_
+| Configuração | req/s | p50 | p95 | p99 | req/s (mín–máx) | p99 (mín–máx) |
+|---|---|---|---|---|---|---|
+| Spring Boot 4.2 + MapStruct (SerialGC) | 2.949 | 3,7 ms | 83,2 ms | 101,9 ms | 2.783–3.017 | 99,8–103,3 ms |
+| Spring Boot 4.2 + MapStruct (G1) | 3.282 | 3,2 ms | 82,0 ms | 98,8 ms | 3.062–3.464 | 96,9–99,5 ms |
+
+| Configuração | RSS ocioso | RSS depois da carga | pico de RSS | heap usado depois | bytes por mapeamento | ns por mapeamento |
+|---|---|---|---|---|---|---|
+| Spring Boot 4.2 + MapStruct (SerialGC) | 258 MiB | 425 MiB | 425 MiB | 57 MiB | 552 B | 332 ns |
+| Spring Boot 4.2 + MapStruct (G1) | 279 MiB | 514 MiB | 515 MiB | 67 MiB | 552 B | 319 ns |
+
+**Frio x quente** (frio = mediana das rodadas 2 a 5; quente = 2ª execução do k6 no mesmo container, uma medição só):
+
+| Configuração | req/s frio | req/s quente | Variação |
+|---|---|---|---|
+| Spring Boot 4.2 + MapStruct (SerialGC) | 2.949 | 8.674 | +194% |
+| Spring Boot 4.2 + MapStruct (G1) | 3.282 | 14.634 | +346% |
+
+**SerialGC x G1** (mesmo app, mesmo heap máximo de ~75% do container; o G1 reporta 768 MiB e o SerialGC 742 MiB porque o Serial não soma um survivor space):
+
+| | SerialGC | G1 |
+|---|---|---|
+| req/s (mediana, rodadas 2–5) | 2.949 | 3.282 |
+| p50 | 3,7 ms | 3,2 ms |
+| p95 | 83,2 ms | 82,0 ms |
+| p99 | 101,9 ms | 98,8 ms |
+| p99 mín–máx | 99,8–103,3 ms | 96,9–99,5 ms |
+| req/s mín–máx | 2.783–3.017 | 3.062–3.464 |
+| p99 `get-product` | 96,0 ms | 93,9 ms |
+| p99 `shape=label` | 93,7 ms | 91,7 ms |
+| p99 `cards` | 116,2 ms | 104,3 ms |
+| p99 `showcase` | 87,7 ms | 87,2 ms |
+| p99 `PATCH` | 113,0 ms | 105,6 ms |
+| RSS ocioso | 258 MiB | 279 MiB |
+| RSS depois da carga | 425 MiB | 514 MiB |
+| pico de RSS | 425 MiB | 515 MiB |
+| heap reservado depois | 75 MiB | 146 MiB |
+| `gc_count` | 462 | 190 |
+| req/s quente (2ª execução) | 8.674 | 14.634 |
+| p95 quente | 53,6 ms | 5,9 ms |
+
+O G1 deu ~11% mais req/s e coletou 2,4x menos vezes, mas **não reduziu a cauda de forma relevante** (p99 ~3 ms menor, p95 igual) e **custou ~89 MiB de RSS depois da carga**. A cauda dessa carga é fila de CPU (50 VUs em 2 CPUs), não pausa de GC. A diferença quente (14.634 contra 8.674 req/s) é uma execução só: indício, não conclusão.
+
+**Como reproduzir a rodada G1** (o `Dockerfile` e o `docker-compose.yml` continuam iguais; use um override temporário, por exemplo `g1.override.yml`, que **não** deve ser commitado):
+
+```yaml
+services:
+  app:
+    environment:
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75.0 -XX:+UseG1GC"
+  k6:
+    environment:
+      STACK: spring-boot-4-g1   # o k6 do compose fixa STACK=spring-boot-4; sem isto o G1 sobrescreve o summary do padrão
+```
+
+```bash
+docker compose -f docker-compose.yml -f g1.override.yml down -v
+docker compose -f docker-compose.yml -f g1.override.yml up -d
+docker compose -f docker-compose.yml logs app | grep "Memory: max heap"   # deve listar G1 Young Generation, G1 Concurrent GC, G1 Old Generation
+docker compose -f docker-compose.yml -f g1.override.yml --profile perf run --rm k6
+```
+
+_Medido em 14/12/2026, Apple M5 (macOS 27.2.1), Docker 29.9.3 (VM de 10 CPUs e 7,7 GiB; cada app limitado a 2 CPUs e 1 GB), k6 v2.4.0, MongoDB 8. Mediana das rodadas 2 a 5 (a rodada 1 é warmup), cinco rodadas por configuração com a ordem alternada e `docker compose down -v` entre elas. Summaries em [`posts/04-mapeamento/perf/results`](https://github.com/LeaoSomogyi/lkd-java-vs-net-posts/tree/main/posts/04-mapeamento/perf/results) do repo central._
 
 ---
 
@@ -929,7 +990,9 @@ reflection nem dicionário de configuração no caminho.
   máquina "classe servidor" (e escolhe o G1) com pelo menos 2 CPUs **e** 1792 MB de memória; com 1 GB de limite, cai
   no Serial, que coleta com uma thread só e pausa a aplicação inteira. No runner sem limite (4 CPUs, 16 GB) o mesmo
   app subiu com G1 e 3996 MiB de heap. Para fixar o G1 no container: `-XX:+UseG1GC` no `JAVA_TOOL_OPTIONS`. Não
-  mexemos (é o padrão que a série vem medindo desde o post #1), mas isso pesa na latência sob carga e no RSS.
+  mexemos no Dockerfile (o SerialGC é o padrão que a série vem medindo desde o post #1), mas medimos a rodada com G1:
+  ele **não reduziu a cauda de forma relevante** (p99 de 101,9 para 98,8 ms) e custou ~89 MiB de RSS depois da carga
+  (veja os [resultados da seção 12](#12-performance-k6)).
 
   Um teto maior deixa o GC coletar menos vezes e, portanto, o RSS subir mais sob carga: é configuração do runtime,
   não custo do mapper. No .NET, o Server GC com **DATAS** (padrão desde o .NET 9) ajusta o heap dinamicamente; no CI
@@ -937,7 +1000,14 @@ reflection nem dicionário de configuração no caminho.
 
 ### Resultados
 
-_(preenchido após a validação local)_
+Os números da memória (RSS, heap, bytes e ns por mapeamento) estão na tabela da [seção 12](#12-performance-k6), junto com a rodada G1.
+O que cada coletor decidiu no startup (log `Memory: max heap`):
+
+- SerialGC (padrão do repo): `max heap = 742 MiB, GC = [Copy, MarkSweepCompact], availableProcessors = 2`
+- G1 (override acima): `max heap = 768 MiB, GC = [G1 Young Generation, G1 Concurrent GC, G1 Old Generation], availableProcessors = 2`
+
+Comparação com o .NET (Mapperly: 86 MiB ociosos, 173 MiB depois da carga, 312 B por mapeamento) no
+[repo central](https://github.com/LeaoSomogyi/lkd-java-vs-net-posts/blob/main/posts/04-mapeamento/README.md).
 
 ---
 
