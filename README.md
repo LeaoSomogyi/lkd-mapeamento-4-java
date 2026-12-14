@@ -5,6 +5,7 @@
 ![Java 25](https://img.shields.io/badge/Java-25-ED8B00?logo=openjdk&logoColor=white)
 ![Spring Boot 4.2](https://img.shields.io/badge/Spring%20Boot-4.2-6DB33F?logo=springboot&logoColor=white)
 ![MapStruct 1.6](https://img.shields.io/badge/MapStruct-1.6-E5682A)
+![Par no .NET: Mapperly 4.3](https://img.shields.io/badge/par%20no%20.NET-Mapperly%204.3-512BD4?logo=dotnet&logoColor=white)
 ![MongoDB 8](https://img.shields.io/badge/MongoDB-8-47A248?logo=mongodb&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-compose-2496ED?logo=docker&logoColor=white)
 ![k6](https://img.shields.io/badge/k6-load%20test-7D64FF?logo=k6&logoColor=white)
@@ -14,24 +15,26 @@ Este repositório é o **post #4** da série **"ASP.NET Core vs Spring Boot"** n
 **não é eleger um vencedor**: é mostrar, com código rodando, como cada stack resolve o mesmo problema e
 onde cada uma brilha. Este é o lado **Java 25 + Spring Boot 4.2 (Spring MVC) + MapStruct 1.6**. O repo irmão, com o
 **mesmo contrato HTTP e o mesmo formato de dados no MongoDB**, é o
-[`lkd-mapeamento-4-net`](https://github.com/LeaoSomogyi/lkd-mapeamento-4-net) (.NET 10 + AutoMapper, com o Mapperly
-como baseline de memória).
+[`lkd-mapeamento-4-net`](https://github.com/LeaoSomogyi/lkd-mapeamento-4-net) (.NET 10 + ASP.NET Core 10 +
+**Mapperly 4.3**, com o **AutoMapper 16** no mesmo app como comparação).
 O índice da série e os textos dos posts ficam no [`lkd-java-vs-net-posts`](https://github.com/LeaoSomogyi/lkd-java-vs-net-posts).
 
 Tema deste post: **mapeamento de objetos** (entidade ↔ DTO). Até o post #3, os dois lados copiavam campo a campo
 **à mão** (`ProductMapper.java` / `ProductMappings.cs`). Aqui a mão sai e entra um **gerador de código em tempo de
-compilação**: o **MapStruct**, um *annotation processor* do `javac`. Do lado .NET, o mapper é o que o público .NET
-conhece: o **AutoMapper** (convenção + expressões compiladas em **runtime**). Duas filosofias:
+compilação** nos dois lados, com a mesma filosofia (nada de reflection em runtime, erro de mapeamento = build
+quebrado) e pontos fortes diferentes:
 
-- **MapStruct**: o mapper é **código Java gerado no build**, legível; erro de mapeamento vira **erro de compilação**;
-  se pluga no **`ConversionService` do Spring**.
-- **AutoMapper**: o mapper é **configuração** (`Profile`) transformada em planos de execução no startup; achata por
-  convenção, tem `ProjectTo` para `IQueryable` e o `IMapper.Map(obj, tipoOrigem, tipoDestino)`; a configuração só é
-  validada se você chamar `AssertConfigurationIsValid()`.
+- **MapStruct** (este repo): *annotation processor* do `javac`. O mapper é **código Java gerado no build**, legível
+  em `target/generated-sources`; você **diz** cada regra que foge do nome igual (inclusive o achatamento); e ele se
+  pluga no **`ConversionService` do Spring**, que já converte "objeto → tipo escolhido em runtime".
+- **Mapperly** (repo irmão): *source generator* do Roslyn. O mapper é **código C# gerado no `dotnet build`**; achata
+  **por convenção** e gera a **projeção para `IQueryable`** (vira `$project` no Mongo) a partir das mesmas regras.
 
-E a pergunta que sempre aparece quando o assunto é AutoMapper, **"isso consome muita RAM?"**, virou a peça 6: os dois
-repos expõem a memória do processo e o custo por mapeamento, com as mesmas fontes. O repo .NET também roda com o
-**Mapperly** (gerador em compile-time, como o MapStruct) só para servir de **baseline** no mesmo runtime.
+E o **AutoMapper**, o mapper mais usado no .NET? Ele está no repo irmão como **modo alternativo**
+(`APP_MAPPER=automapper`), atrás da mesma API, para comparar a outra filosofia: configuração (`Profile`) transformada
+em expressões compiladas **em runtime**, validada só se você chamar `AssertConfigurationIsValid()`. A pergunta que
+sempre aparece quando o assunto é AutoMapper, **"isso consome muita RAM?"**, virou a peça 6: os dois repos expõem a
+memória do processo e o custo por mapeamento, com as mesmas fontes. Veja [E o AutoMapper?](#e-o-automapper).
 
 ---
 
@@ -45,8 +48,8 @@ repos expõem a memória do processo e o custo por mapeamento, com as mesmas fon
 6. [O código gerado](#6-o-código-gerado)
 7. [Quebre o build de propósito](#7-quebre-o-build-de-propósito)
 8. [Pegadinhas](#8-pegadinhas)
-9. [Lado a lado com o AutoMapper](#9-lado-a-lado-com-o-automapper)
-10. [E o ModelMapper?](#10-e-o-modelmapper)
+9. [Lado a lado com o Mapperly (e o AutoMapper)](#9-lado-a-lado-com-o-mapperly-e-o-automapper)
+10. [E o AutoMapper? E o ModelMapper?](#10-e-o-automapper-e-o-modelmapper)
 11. [Testes](#11-testes)
 12. [Performance (k6)](#12-performance-k6)
 13. [Consumo de RAM](#13-consumo-de-ram)
@@ -64,24 +67,28 @@ Seis peças, cada uma com um endpoint (ou teste) que deixa o comportamento do ma
    texto com **formato explícito**, **lista aninhada** com renomeação, **campo calculado** (`totalStock`) e um campo
    de origem que **não pode** sair (`internalCode`). Tudo declarado com anotações em
    [`CatalogEntryMapper`](src/main/java/br/com/leaosomogyi/lkd/mapeamento/mapping/CatalogEntryMapper.java).
-2. **"Shapes" por conversão genérica** (`GET /api/products/{id}?shape=detail|card|label`, **pronto nos dois**): o
+2. **"Shapes" por conversão genérica** (`GET /api/products/{id}?shape=detail|card|label`, **pronto no Spring**): o
    formato da resposta é escolhido em **runtime** e quem converte é o **`ConversionService`** do próprio Spring. Cada
    mapper MapStruct estende `Converter<Product, X>`, vira bean, e o Spring Boot o registra **sozinho** no
-   `mvcConversionService`. No .NET, o equivalente pronto é o `IMapper.Map(obj, tipoOrigem, tipoDestino)` do AutoMapper.
-3. **Projeção no banco** (`GET /api/products/cards`, **feito à mão no Spring**): o Mongo devolve só `_id`, `name` e
-   `price`. O MapStruct mapeia objetos em memória e **não gera projeção**: a lista de campos é escrita à mão e um
-   teste a trava junto com o DTO e o mapper.
+   `mvcConversionService`. No .NET com Mapperly, isso é um `MapperRegistry` **escrito à mão** (para quem usa
+   AutoMapper, o `IMapper.Map(obj, tipoOrigem, tipoDestino)` é o equivalente pronto).
+3. **Projeção no banco** (`GET /api/products/cards`, **pronto no .NET, à mão no Spring**): o Mongo devolve só `_id`,
+   `name` e `price`. O MapStruct mapeia objetos em memória e **não gera projeção**: a lista de campos é escrita à mão e
+   um teste a trava junto com o DTO e o mapper. No .NET, o Mapperly gera o `ProjectToCard(IQueryable)` (e o AutoMapper
+   tem o `ProjectTo<T>`).
 4. **Atualização parcial** (`PATCH /api/products/{id}`): o mapper aplica o patch **sobre a entidade existente**
    (`@MappingTarget`) **ignorando `null`** (`NullValuePropertyMappingStrategy.IGNORE`).
-5. **Segurança em compile-time**: propriedade de destino sem origem = **build quebrado**
-   (`unmappedTargetPolicy = ReportingPolicy.ERROR`). Veja [Quebre o build de propósito](#7-quebre-o-build-de-propósito).
+5. **Segurança em compile-time** (**pronto nos dois**): propriedade de destino sem origem = **build quebrado**
+   (`unmappedTargetPolicy = ReportingPolicy.ERROR` aqui; `RMG012` como erro no `.editorconfig` do Mapperly). Veja
+   [Quebre o build de propósito](#7-quebre-o-build-de-propósito).
 6. **Consumo de RAM** (`GET /api/diagnostics/memory` e `GET /api/diagnostics/mapping-cost?iterations=N`): RSS, heap,
    bytes alocados, coletas e o custo de **um** mapeamento (bytes e ns por operação), com as mesmas fontes do .NET.
    Veja [Consumo de RAM](#13-consumo-de-ram).
 
-E o item fixo da série, nos dois sentidos: **o que o Spring/MapStruct tem pronto** e o .NET faz à mão (a validação
-do mapeamento **antes de rodar**, peça 5), e **o que o Spring não tem pronto** e o .NET tem (a projeção derivada do
-mapper, peça 3). Veja a [seção 9](#9-lado-a-lado-com-o-automapper).
+E o item fixo da série, nos dois sentidos: **o que o Spring tem pronto** e o .NET com Mapperly faz à mão (a
+conversão para um tipo escolhido em runtime, peça 2), e **o que o Spring não tem pronto** e o .NET tem (a projeção
+derivada do mapper, peça 3). A validação antes de rodar (peça 5) os dois têm pronta. Veja a
+[seção 9](#9-lado-a-lado-com-o-mapperly-e-o-automapper).
 
 Por baixo, o mesmo domínio dos posts anteriores: **MVC + Repository** (`MongoTemplate`), documento no Mongo
 **byte a byte compatível** com o app .NET (sem `_class`, `price` em `decimal128` com a escala, `createdAt` em `date`
@@ -153,18 +160,20 @@ flowchart LR
         J3 --> J4["ProductMapperImpl.class<br/><i>@Component</i>"]
         J4 --> J5(["bean do Spring<br/>injetado no service"])
     end
-    subgraph Net[".NET · repo irmão (AutoMapper)"]
+    subgraph Net[".NET · repo irmão (Mapperly)"]
         direction LR
-        N1["ProductProfile.cs<br/><i>CreateMap + ForMember/ForCtorParam</i>"] --> N2["startup:<br/>MapperConfiguration<br/><i>(lê os Profiles)</i>"]
-        N2 --> N3["planos de execução<br/><i>expressões compiladas em runtime</i>"]
-        N3 --> N4(["IMapper singleton<br/>Map&lt;T&gt;(obj)"])
+        N1["ProductMapper.cs<br/><i>static partial class + [Mapper]/[MapProperty]</i>"] --> N2["csc +<br/>Riok.Mapperly<br/><i>(source generator)</i>"]
+        N2 --> N3["ProductMapper.g.cs<br/><i>obj/.../generated</i>"]
+        N3 --> N4(["métodos estáticos<br/>ProductMapper.ToResponse(p)"])
     end
 ```
 
 No Java isso acontece **também dentro do Dockerfile**: o `mvn package` da imagem roda o processor, e o mapper chega
-pronto no `.jar`. No AutoMapper, o mapper "nasce" no **startup** da aplicação (e o primeiro uso de cada par de tipos
-compila o plano): é custo de inicialização e de memória que o MapStruct paga no build. O Mapperly (baseline do repo
-.NET) se comporta como o MapStruct: gerado pelo Roslyn no `dotnet build`.
+pronto no `.jar`. O Mapperly faz o mesmo no `dotnet build`/`dotnet publish`: as duas stacks pagam o mapeamento no
+**build**. A diferença de estilo é de integração: o MapStruct vira **bean** do Spring (`componentModel = SPRING`); o
+Mapperly gera **métodos estáticos** (não precisa de DI). Já o AutoMapper (modo alternativo do repo .NET) "nasce" no
+**startup** (`MapperConfiguration` lê os `Profile`s e o primeiro uso de cada par de tipos compila o plano em
+memória): é custo de inicialização e de memória que os dois geradores pagam no build.
 
 ### `GET /api/products/cards`: onde a projeção acontece
 
@@ -190,9 +199,10 @@ sequenceDiagram
     PC-->>C: [{"id","title","price"}, ...]
 ```
 
-No .NET, o passo 3 não existe: o `ProjectTo<ProductCard>(configurationProvider)` do AutoMapper transforma o mapa
-`Product → ProductCard` numa expressão `Select(...)`, e o driver do Mongo traduz para `$project` com
-`title: "$name"`. A projeção **nasce do mapper** (o Mapperly baseline faz o mesmo com `IQueryable`).
+No .NET, o passo 3 não existe: o Mapperly gera `ProjectToCard(this IQueryable<Product>)` como uma expressão
+`Select(...)` com a MESMA regra `Name → Title` do mapper, e o driver do Mongo traduz para `$project` com
+`title: "$name"`. A projeção **nasce do mapper** (no modo AutoMapper, o `ProjectTo<ProductCard>(configurationProvider)`
+faz o mesmo).
 
 ### Formato no MongoDB (compartilhado com o .NET)
 
@@ -399,29 +409,38 @@ public interface CatalogEntryMapper {
 }
 ```
 
-| Regra | MapStruct (este repo) | AutoMapper 16 (repo irmão, `CatalogProfile`) |
+| Regra | MapStruct (este repo) | Mapperly 4.3 (repo irmão, `Mapping/Mapperly/CatalogEntryMapper.cs`) |
 |---|---|---|
 | mesmo nome (`id`, `sku`, `price`) | automático | automático |
-| renomear `name` → `title` | `@Mapping(target = "title", source = "name")` | `.ForCtorParam("title", o => o.MapFrom(s => s.Name))` (o DTO é record posicional) |
-| achatar `supplier.name` → `supplierName` (e `country`) | **explícito**: `@Mapping(target = "supplierName", source = "supplier.name")` | **automático por convenção** (*flattening*: `SupplierName` = `Supplier` + `Name`) |
-| enum → enum com nomes diferentes (`status` → `availability`) | `toAvailability` com `@ValueMapping` + `@Mapping(target = "availability", source = "status")` | `CreateMap<StockStatus, Availability>().ConvertUsing(s => s switch { ... })` |
-| data → texto com formato **explícito** | `@Mapping(target = "releaseDate", dateFormat = "yyyy-MM-dd")` | `.ForCtorParam("releaseDate", o => o.MapFrom(s => s.ReleaseDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)))` |
-| lista aninhada com renomeação (`colorName` → `color`) | método `VariantView toView(Variant)`; o MapStruct gera o laço da lista e chama esse método por item | `CreateMap<Variant, VariantView>().ForCtorParam("color", ...)`; a lista é automática |
-| campo calculado `totalStock` | `qualifiedByName = "sumStock"` + `@Named("sumStock") default int sumStock(...)` | `.ForCtorParam("totalStock", o => o.MapFrom(s => s.Variants.Sum(v => v.Stock)))` |
-| campo de origem que NÃO vai para o DTO (`internalCode`) | nada a fazer: o MapStruct só reclama de **destino** sem origem | nada a fazer: o `AssertConfigurationIsValid` só olha o destino |
+| renomear `name` → `title` | `@Mapping(target = "title", source = "name")` | `[MapProperty(nameof(CatalogEntry.Name), nameof(CatalogEntryView.Title))]` |
+| achatar `supplier.name` → `supplierName` (e `country`) | **explícito**: `@Mapping(target = "supplierName", source = "supplier.name")` | **automático por convenção** (*flattening*: `SupplierName` = `Supplier` + `Name`); nenhum atributo |
+| enum → enum com nomes diferentes (`status` → `availability`) | `toAvailability` com `@ValueMapping` + `@Mapping(target = "availability", source = "status")` | `ToAvailability` com `[MapEnumValue(StockStatus.Low, Availability.LowStock)]` etc. + `[MapProperty(... Status, ... Availability)]` |
+| data → texto com formato **explícito** | `@Mapping(target = "releaseDate", dateFormat = "yyyy-MM-dd")` | `[MapProperty(..., StringFormat = "yyyy-MM-dd")]` (sem ele, `ToString()` da cultura corrente) |
+| lista aninhada com renomeação (`colorName` → `color`) | método `VariantView toView(Variant)`; o MapStruct gera o laço da lista e chama esse método por item | método `partial VariantView ToVariantView(Variant)` com `[MapProperty]`; o gerador usa por item |
+| campo calculado `totalStock` | `qualifiedByName = "sumStock"` + `@Named("sumStock") default int sumStock(...)` | `[MapProperty(nameof(CatalogEntry.Variants), nameof(CatalogEntryView.TotalStock), Use = nameof(SumStock))]` |
+| campo de origem que NÃO vai para o DTO (`internalCode`) | nada a fazer: o MapStruct só reclama de **destino** sem origem | nada a fazer: `RequiredMappingStrategy.Target` só cobra o destino (`RMG020` desligado) |
 
-Três observações que rendem conversa:
+O mesmo showcase no **AutoMapper** (modo alternativo do repo irmão, `CatalogProfile.cs`) troca atributos por
+lambdas: `.ForCtorParam("title", o => o.MapFrom(s => s.Name))`, achatamento por convenção (como o Mapperly),
+`CreateMap<StockStatus, Availability>().ConvertUsing(s => s switch { ... })`, data com
+`s.ReleaseDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)` e `totalStock` com
+`MapFrom(s => s.Variants.Sum(v => v.Stock))`. A diferença que importa: **quando** um erro aparece (veja a
+[seção 10](#e-o-automapper)).
+
+Observações que rendem conversa:
 
 - **Achatar não é automático no MapStruct.** Sem os dois `@Mapping` do `supplier`, o build **quebra**
-  (`Unmapped target property: "supplierName"`), porque a config é `ERROR`. O AutoMapper faz sozinho, por convenção
-  de nome. É a diferença de estilo do post: o MapStruct quer que você **diga**; o AutoMapper **deduz** (e, se não
-  conseguir deduzir, só avisa quando alguém chama `AssertConfigurationIsValid()`).
-- **Enum por nome, ou por número?** No AutoMapper, enum → enum casa pelo nome e, sem casar, cai no **valor
-  numérico** (`LOW` = 1 vira `LOW_STOCK` = 1 por coincidência de ordem); por isso o repo .NET usa `ConvertUsing`
-  explícito. No MapStruct, constante sem destino é erro de compilação.
+  (`Unmapped target property: "supplierName"`), porque a config é `ERROR`. O Mapperly (e o AutoMapper) fazem
+  sozinhos, por convenção de nome. É a diferença de estilo do post: o MapStruct quer que você **diga**; o Mapperly
+  **deduz** e, se não conseguir deduzir, o build quebra do mesmo jeito (`RMG012`).
+- **Enum por nome, ou por número?** O Mapperly do repo irmão usa `EnumMappingStrategy.ByName`: valor sem par vira
+  diagnóstico (`RMG037`/`RMG038`, erro pelo `.editorconfig`). No AutoMapper, enum → enum casa pelo nome e, sem
+  casar, cai no **valor numérico** (`LOW` = 1 vira `LOW_STOCK` = 1 por coincidência de ordem); por isso o modo
+  AutoMapper usa `ConvertUsing` explícito.
 - **Enum com nomes diferentes**: se faltar um `@ValueMapping` para alguma constante de origem, também é erro de
   compilação: o MapStruct lista as constantes da origem que não têm destino. Adicione `DISCONTINUED` ao
-  `StockStatus` e veja o build quebrar (a mensagem cita a constante sem destino).
+  `StockStatus` e veja o build quebrar (a mensagem cita a constante sem destino). No Mapperly, o mesmo experimento
+  quebra com `RMG038`.
 - **`@Named`** tira o `sumStock` da escolha automática: sem ele, o MapStruct poderia usar o método em qualquer
   `List<Variant> → int` que aparecesse. Com ele, só onde alguém pede (`qualifiedByName`).
 
@@ -539,7 +558,12 @@ Sem a linha `unmappedTargetPolicy = ReportingPolicy.ERROR` no
 [`LkdMapperConfig`](src/main/java/br/com/leaosomogyi/lkd/mapeamento/mapping/LkdMapperConfig.java), o padrão do MapStruct
 é `WARN`: o build passa com um *warning* que ninguém lê, e o `color` sai `null` em produção.
 
-> No .NET com AutoMapper não existe "build quebrado": o `ForCtorParam`/`ForMember` que faltar só aparece em
+> **No .NET com Mapperly, o mesmo experimento também quebra o build**: `error RMG012: The member Color on the
+> mapping target type Lkd.Mapeamento.Api.Dtos.CatalogEntryView was not found on the mapping source type
+> Lkd.Mapeamento.Api.Catalog.CatalogEntry`. Lá, o diagnóstico é *warning* por padrão; o `.editorconfig` do repo o
+> promove a erro (`dotnet_diagnostic.RMG012.severity = error`), o papel que aqui é do `ReportingPolicy.ERROR`.
+>
+> **No modo AutoMapper não existe "build quebrado"**: o `ForCtorParam`/`ForMember` que faltar só aparece em
 > `mapper.ConfigurationProvider.AssertConfigurationIsValid()`. O repo irmão chama esse método **à mão** em dois
 > lugares (no startup e num teste) e mostra o passo-a-passo em **"Quebre a configuração de propósito"**. Sem essa
 > chamada, o campo novo sai com o valor padrão e ninguém percebe.
@@ -592,37 +616,33 @@ Sem a linha `unmappedTargetPolicy = ReportingPolicy.ERROR` no
 
 ---
 
-## 9. Lado a lado com o AutoMapper
+## 9. Lado a lado com o Mapperly (e o AutoMapper)
 
-| Conceito | MapStruct 1.6 (este repo) | AutoMapper 16 (repo irmão) |
-|---|---|---|
-| Quando o mapper "nasce" | no `javac` (*annotation processor*), código Java gerado | no startup (`MapperConfiguration`), expressões compiladas em runtime |
-| Declarar as regras | `@Mapper` numa interface | `Profile` com `CreateMap<Origem, Destino>()` |
-| Configuração compartilhada | `@MapperConfig` + `@Mapper(config = ...)` | `services.AddAutoMapper(cfg => cfg.AddProfile<...>())` |
-| Renomear | `@Mapping(target = "title", source = "name")` | `.ForMember(d => d.Title, o => o.MapFrom(s => s.Name))` (ou `ForCtorParam` em record posicional) |
-| Ignorar destino | `@Mapping(target = "id", ignore = true)` | `.ForMember(d => d.Id, o => o.Ignore())` |
-| Achatar | explícito: `source = "supplier.name"` | automático por convenção (`SupplierName`) |
-| Enum com nomes diferentes | `@ValueMapping` | `ConvertUsing(s => s switch { ... })` |
-| Formato de data | `dateFormat = "yyyy-MM-dd"` | `MapFrom(s => s.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))` |
-| Método de conversão próprio | `qualifiedByName` + `@Named` | `MapFrom(...)` / `ConvertUsing(...)` |
-| Valor calculado da origem inteira | `expression = "java(labelText(product))"` | `.ForMember(d => d.Text, o => o.MapFrom(s => ...))` |
-| Atualizar objeto existente | `@MappingTarget` | `mapper.Map(patch, product)` |
-| Ignorar `null` na atualização | `NullValuePropertyMappingStrategy.IGNORE` | `Condition(...)` / `PreCondition(...)` por membro |
-| Destino sem origem = erro | `unmappedTargetPolicy = ReportingPolicy.ERROR` (**build**) | `AssertConfigurationIsValid()` (**à mão**, em runtime ou teste) |
-| Integração com DI | `componentModel = "spring"` (vira bean) | `AddAutoMapper` registra o `IMapper` |
-| Herança/polimorfismo | `@SubclassMapping` | `Include<>` / `IncludeBase<>` |
-| Antes/depois do mapeamento | `@BeforeMapping` / `@AfterMapping` | `BeforeMap` / `AfterMap` |
-| Conversão "objeto → tipo escolhido em runtime" | **`ConversionService`** do Spring (pronto) | **`IMapper.Map(obj, tipoOrigem, tipoDestino)`** (pronto) |
-| Projeção no banco a partir do mapper | não tem (à mão) | **`ProjectTo<T>(config)`** (pronto) |
-| Ver o código do mapper | `target/generated-sources/annotations` | não há arquivo: o plano é uma expressão em memória |
-| Licença | Apache 2.0 | dual (RPL 1.5 + comercial) desde a v15 |
-| Equivalente "do outro mundo" | ModelMapper (runtime, como o AutoMapper) | Mapperly (compile-time, como o MapStruct) |
+O par do MapStruct no .NET é o **Mapperly**: os dois geram código comum no build. A última coluna mostra o
+**AutoMapper** (modo alternativo do repo irmão) onde a diferença rende conversa.
 
-> **E o Mapperly?** O repo .NET mantém o Mapperly (*source generator*, a mesma filosofia do MapStruct) atrás da
-> mesma interface da aplicação, ligado por `App__Mapper=mapperly`. Ele não é o mapper principal do post: serve de
-> **baseline** para medir, no MESMO runtime, quanto o AutoMapper custa em memória (peça 6).
+| Conceito | MapStruct 1.6 (este repo) | Mapperly 4.3 (repo irmão, padrão) | AutoMapper 16 (repo irmão, `APP_MAPPER=automapper`) |
+|---|---|---|---|
+| Quando o mapper "nasce" | no `javac` (*annotation processor*): `.java` gerado | no `csc` (*source generator*): `.g.cs` gerado | no startup (`MapperConfiguration`): expressões compiladas em memória |
+| Declarar as regras | `@Mapper` numa interface | `[Mapper]` numa `static partial class` | `Profile` com `CreateMap<Origem, Destino>()` |
+| Configuração compartilhada | `@MapperConfig` + `@Mapper(config = ...)` | propriedades do `[Mapper(...)]` + `.editorconfig` | `services.AddAutoMapper(cfg => cfg.AddProfile<...>())` |
+| Renomear | `@Mapping(target = "title", source = "name")` | `[MapProperty(nameof(Product.Name), nameof(ProductCard.Title))]` | `.ForMember(d => d.Title, o => o.MapFrom(s => s.Name))` (ou `ForCtorParam`) |
+| Ignorar destino | `@Mapping(target = "id", ignore = true)` | `[MapperIgnoreTarget(nameof(Product.Id))]` | `.ForMember(d => d.Id, o => o.Ignore())` |
+| Achatar | explícito: `source = "supplier.name"` | automático por convenção (`SupplierName`) | automático por convenção |
+| Enum com nomes diferentes | `@ValueMapping` | `[MapEnumValue]` | `ConvertUsing(s => s switch { ... })` |
+| Formato de data | `dateFormat = "yyyy-MM-dd"` | `StringFormat = "yyyy-MM-dd"` | `MapFrom(s => s.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))` |
+| Método de conversão próprio | `qualifiedByName` + `@Named` | `Use = nameof(SumStock)` | `MapFrom(...)` / `ConvertUsing(...)` |
+| Valor calculado da origem inteira | `expression = "java(labelText(product))"` | `[MapPropertyFromSource(nameof(ProductLabel.Text), Use = nameof(LabelText))]` | `.ForMember(d => d.Text, o => o.MapFrom(s => ...))` |
+| Atualizar objeto existente | `@MappingTarget` | método `void` com o destino como 2º parâmetro | `mapper.Map(patch, product)` |
+| Ignorar `null` na atualização | `NullValuePropertyMappingStrategy.IGNORE` | `[Mapper(AllowNullPropertyAssignment = false)]` (por mapper: o PATCH fica num `ProductPatchMapper` separado) | `Condition(...)` / `PreCondition(...)` por membro |
+| Destino sem origem = erro | `unmappedTargetPolicy = ReportingPolicy.ERROR` (**build**) | `RequiredMappingStrategy.Target` + `RMG012` como erro (**build**) | `AssertConfigurationIsValid()` (**você chama**, em runtime ou teste) |
+| Integração com DI | `componentModel = "spring"` (vira bean) | não precisa: métodos estáticos | `AddAutoMapper` registra o `IMapper` |
+| Conversão "objeto → tipo escolhido em runtime" | **`ConversionService`** do Spring (pronto) | `MapperRegistry` **à mão** (~40 linhas) | **`IMapper.Map(obj, tipoOrigem, tipoDestino)`** (pronto) |
+| Projeção no banco a partir do mapper | não tem (à mão) | **`ProjectToCard(IQueryable)`** gerado (pronto) | **`ProjectTo<T>(config)`** (pronto) |
+| Ver o código do mapper | `target/generated-sources/annotations` | `obj/.../generated/Riok.Mapperly` (`EmitCompilerGeneratedFiles`) | não há arquivo: o plano é uma expressão em memória |
+| Licença | Apache 2.0 | Apache 2.0 | dual (RPL 1.5 + comercial) desde a v15 |
 
-### Os dois têm pronto: conversão para um tipo escolhido em runtime (peça 2)
+### O que o Spring tem pronto: conversão para um tipo escolhido em runtime (peça 2)
 
 No Spring, `convert(origem, tipoDestino)` é do **próprio framework** (spring-core). O MVC já usa um
 (`mvcConversionService`) para converter `@PathVariable`, `@RequestParam` e afins, e o Spring Boot registra nele
@@ -646,34 +666,44 @@ return conversionService.convert(service.load(id), targetType);
 Zero código de registro. O `@Qualifier("mvcConversionService")` no construtor do controller deixa explícito **qual**
 conversion service: é nele que o Boot registrou os mappers.
 
-No .NET, o ASP.NET Core não tem conversor genérico, mas o AutoMapper tem: `mapper.Map(product, typeof(Product),
-shapeType)`. **O `IMapper` do AutoMapper é o `ConversionService` do .NET.** (No modo Mapperly, o repo irmão mantém um
-`MapperRegistry` de ~40 linhas, escrito à mão, para mostrar exatamente o que o AutoMapper resolve.)
+No .NET, o ASP.NET Core não tem conversor genérico, e o Mapperly gera métodos tipados (`ProductMapper.ToCard(p)`),
+não um "converta para o tipo X". O repo irmão escreve **à mão** um `IObjectMapper` + `MapperRegistry` (~40 linhas:
+um `FrozenDictionary<(Type, Type), Func<object, object>>` preenchido no startup com os métodos gerados) e o
+controller chama `objectMapper.Map(product, shapeType)`. É o que o `ConversionService` já faz aqui. Para quem usa
+AutoMapper, o equivalente pronto é o `IMapper.Map(product, typeof(Product), shapeType)`: **o `IMapper` do AutoMapper
+é o `ConversionService` do .NET** (e é o que o modo `automapper` do repo irmão usa).
 
-### O que o .NET não tem pronto (e tudo bem): a validação em compile-time
+### Os dois têm pronto: a validação em compile-time (peça 5)
 
 Aqui, um mapeamento inválido **não existe rodando**: com `unmappedTargetPolicy = ReportingPolicy.ERROR`, o
 `mvn compile` falha (veja a [seção 7](#7-quebre-o-build-de-propósito)), e o código que roda é o que você lê em
 `target/generated-sources`. Não há nada a chamar no startup nem teste a lembrar de escrever.
 
-No AutoMapper, a configuração é montada em runtime e só é **validada se você pedir**:
-`mapper.ConfigurationProvider.AssertConfigurationIsValid()`. O repo irmão chama esse método à mão no startup
-(`App:ValidateMappings`) e num teste, que é o que a documentação do AutoMapper recomenda. Sem isso, um campo novo no
-DTO sai com o valor padrão em produção. Funciona, é uma linha, e é responsabilidade sua.
+O Mapperly faz o mesmo no `dotnet build`, com um detalhe: os diagnósticos dele são **warnings por padrão**. O repo
+irmão liga `RequiredMappingStrategy.Target` nos mappers e promove o `RMG012` (destino sem origem) a erro no
+`.editorconfig`. Aqui é uma linha no `@MapperConfig`; lá, uma linha no `.editorconfig`. Mesmo resultado: build
+vermelho.
 
-### O que o Spring não tem pronto (e tudo bem)
+É exatamente aqui que o **AutoMapper** se separa dos dois: a configuração é montada em runtime e só é **validada se
+você pedir**, com `mapper.ConfigurationProvider.AssertConfigurationIsValid()`. O repo irmão chama esse método à mão
+no startup (`App:ValidateMappings`) e num teste, que é o que a documentação do AutoMapper recomenda. Sem isso, um
+campo novo no DTO sai com o valor padrão em produção.
 
-No .NET, o AutoMapper deriva a projeção das MESMAS regras do mapa `Product → ProductCard`:
+### O que o Spring não tem pronto (e tudo bem): a projeção derivada do mapper (peça 3)
+
+No .NET, o Mapperly gera a projeção a partir das MESMAS regras do mapper `Product → ProductCard`:
 
 ```csharp
-CreateMap<Product, ProductCard>().ForMember(d => d.Title, o => o.MapFrom(s => s.Name));
+[MapProperty(nameof(Product.Name), nameof(ProductCard.Title))]
+public static partial IQueryable<ProductCard> ProjectToCard(this IQueryable<Product> query);
 // no repository:
-var query = collection.AsQueryable().OrderBy(p => p.Id).Take(limit).ProjectTo<ProductCard>(configurationProvider);
+var query = collection.AsQueryable().OrderBy(p => p.Id).Take(limit).ProjectToCard();
 ```
 
 O resultado é uma expressão `Select(p => new ProductCard { Id = p.Id, Title = p.Name, Price = p.Price })`, que o LINQ
 do driver do Mongo traduz para `$project` com `title: "$name"`. A projeção **nasce do mapper**: renomear no mapper
-já muda o que sai do banco. (O Mapperly baseline gera o mesmo `IQueryable` em compile-time.)
+já muda o que sai do banco. No modo AutoMapper, o `ProjectTo<ProductCard>(configurationProvider)` faz o mesmo a
+partir do `CreateMap<Product, ProductCard>()`.
 
 O MapStruct não faz isso: ele gera código que mapeia **objetos em memória**. Aqui a projeção é escrita à mão,
 alinhada com o `ProductCardMapper`
@@ -702,7 +732,21 @@ deixaria de ser o card do contrato).
 
 ---
 
-## 10. E o ModelMapper?
+## 10. E o AutoMapper? E o ModelMapper?
+
+### E o AutoMapper?
+
+É o mapper mais usado no .NET, então ele está no repo irmão como **modo alternativo** (`APP_MAPPER=automapper`),
+atrás da mesma interface, com os mesmos testes e o mesmo contrato. A filosofia é a oposta da do MapStruct e do
+Mapperly: **convenção + expressões compiladas em runtime**, com erro de configuração só aparecendo se alguém chamar
+`AssertConfigurationIsValid()`. Duas coisas a saber antes de escolher: a **licença** mudou para dual (RPL 1.5 +
+comercial) **a partir da versão 15** (sem chave, só um *warning* no log), e a **14**, a última MIT, é afetada pelo
+**CVE-2026-32933** (DoS por recursão sem limite), corrigido só nas linhas comerciais. A seção **"E o AutoMapper?"**
+do [README do repo irmão](https://github.com/LeaoSomogyi/lkd-mapeamento-4-net#11-e-o-automapper) tem o showcase escrito nos
+três (MapStruct x Mapperly x AutoMapper), os links da licença e do CVE e a peça 6 comparando AutoMapper x Mapperly
+no MESMO app (RSS, heap, bytes e ns por mapeamento).
+
+### E o ModelMapper?
 
 O equivalente Java do **AutoMapper** é o [**ModelMapper**](https://modelmapper.org/) (Apache 2.0): você cria um
 `ModelMapper`, chama `map(product, ProductCard.class)` e ele descobre, **em runtime e por reflection**, como casar
@@ -714,10 +758,9 @@ de toda abordagem de runtime:
 - **custo de reflection** no primeiro uso de cada par de tipos (e um cache para isso);
 - **código invisível**: não há um arquivo para ler, depurar ou dar *diff* como o `ProductMapperImpl.java`.
 
-O MapStruct faz o mesmo trabalho **no `javac`**. Este repo não usa o ModelMapper. O paralelo com o .NET é direto: o
-repo irmão usa o AutoMapper (a escolha mais comum por lá) e mede, contra o Mapperly no mesmo runtime, quanto essa
-abordagem de runtime custa (peça 6). O README de lá tem também o contexto de licença e segurança do AutoMapper
-(licença dual desde a versão 15 e o CVE da 14, a última MIT).
+O MapStruct faz o mesmo trabalho **no `javac`**. Este repo não usa o ModelMapper. O paralelo com o .NET é direto:
+MapStruct ↔ Mapperly (compile-time), ModelMapper ↔ AutoMapper (runtime). O repo irmão roda os dois mappers .NET
+no mesmo app e mede quanto a abordagem de runtime custa (peça 6).
 
 ---
 
@@ -771,8 +814,8 @@ medir o **custo do mapeamento** por requisição:
 1. **setup**: espera o `/health` (e lê o `stack`) e cria **50 produtos** (com API key);
 2. **cenário** `constant-vus`: **50 VUs por 30s**; cada iteração faz:
    - `GET /api/products/{id}`: entidade → DTO pelo mapper tipado;
-   - `GET /api/products/{id}?shape=label`: conversão escolhida em **runtime** (aqui, `ConversionService`; no .NET, o
-     registry à mão);
+   - `GET /api/products/{id}?shape=label`: conversão escolhida em **runtime** (aqui, `ConversionService`; no .NET com
+     Mapperly, o `MapperRegistry` à mão; no modo AutoMapper, o `IMapper.Map`);
    - `GET /api/products/cards?limit=50`: **projeção no banco** (50 cards);
    - `GET /api/mapping/showcase`: grafo rico sem banco;
    - `PATCH /api/products/{id}`: atualização parcial (lê, aplica o patch, grava);
@@ -781,6 +824,10 @@ medir o **custo do mapeamento** por requisição:
    produtos), `mem_after_*` (no `teardown`, **depois** da carga) e `mapping_bytes_per_op`/`mapping_ns_per_op`
    (`mapping-cost?iterations=100000`, já aquecido). Veja a [seção 13](#13-consumo-de-ram);
 5. **summary** com `avg`, `p(50)`, `p(95)`, `p(99)` no stdout e em `perf/results/summary-spring-boot-4.json`.
+
+No repo .NET, a rodada padrão (`STACK=aspnetcore-10`) é com o **Mapperly**, o par deste repo; a rodada de comparação
+é com o AutoMapper, no mesmo app: `APP_MAPPER=automapper STACK=aspnetcore-10-automapper` (gera
+`summary-aspnetcore-10-automapper.json`); o comentário do `perf/load.js` cita essa variante.
 
 ```bash
 # 1) suba o app com o banco zerado (o setup cria os 50 produtos que o cards?limit=50 devolve)
@@ -799,7 +846,8 @@ docker compose --profile perf run --rm k6
 - O mapeamento gerado é uma chamada de método comum nas duas stacks: a diferença entre os endpoints mostra mais o
   custo do **I/O** (Mongo) e da **serialização** do que do mapper. O showcase isola o mapper + JSON (sem banco).
 - O `shape=label` passa pelo `ConversionService` (busca do conversor por par de tipos, com cache); compare com o
-  `GET` sem shape para ver o custo da indireção. No .NET, o mesmo endpoint passa pelo `IMapper.Map(obj, tipo, tipo)`.
+  `GET` sem shape para ver o custo da indireção. No .NET, o mesmo endpoint passa pelo `MapperRegistry` à mão
+  (Mapperly) ou pelo `IMapper.Map(obj, tipo, tipo)` (modo AutoMapper).
 - A **primeira rodada** inclui o aquecimento do JIT. Compare fria com fria e quente com quente.
 - Rode **na mesma máquina**, um app por vez, com os **mesmos limites** (`cpus: "2"`, `mem_limit: 1g`).
 
@@ -811,8 +859,9 @@ _(preenchido após a validação local)_
 
 ## 13. Consumo de RAM
 
-A pergunta que sempre aparece quando o assunto é AutoMapper: **"isso consome muita RAM?"**. Para responder com
-número, os dois repos expõem o mesmo contrato, lendo das mesmas fontes sempre que possível.
+A pergunta que sempre aparece quando o assunto é mapper no .NET (e o AutoMapper em particular): **"isso consome
+muita RAM?"**. Para responder com número, os dois repos expõem o mesmo contrato, lendo das mesmas fontes sempre que
+possível. No repo .NET, o `mapper` da resposta é `mapperly` (padrão) ou `automapper` (com `APP_MAPPER=automapper`).
 
 ### `GET /api/diagnostics/memory` (fotografia do processo)
 
@@ -852,11 +901,12 @@ reflection nem dicionário de configuração no caminho.
 ### Como ler os números
 
 - **Entre stacks, a RAM é do runtime, não do mapper.** JVM e CLR têm heaps, JIT, GC e metadados diferentes; o RSS
-  de um app Spring Boot e o de um app ASP.NET Core vão diferir por motivos que nada têm a ver com MapStruct ou
-  AutoMapper. Os números entre stacks entram como **contexto**, sem vencedor.
+  de um app Spring Boot e o de um app ASP.NET Core vão diferir por motivos que nada têm a ver com MapStruct,
+  Mapperly ou AutoMapper. Os números entre stacks entram como **contexto**, sem vencedor.
 - **A comparação justa do "custo do AutoMapper" está no repo .NET**: AutoMapper x Mapperly no **mesmo** app, mesmo
-  runtime (bytes por mapeamento, RSS ocioso e depois da carga). Aqui, o `bytesPerOp` do MapStruct mostra o piso de
-  um mapper gerado em compile-time na JVM.
+  runtime (bytes por mapeamento, RSS ocioso e depois da carga; k6 com `APP_MAPPER=automapper
+  STACK=aspnetcore-10-automapper` contra a rodada padrão). Aqui, o `bytesPerOp` do MapStruct mostra o piso de um
+  mapper gerado em compile-time na JVM, o mesmo papel que o Mapperly faz lá.
 - **Ocioso x depois da carga**: o `mem_idle_*` do k6 é a base; o `mem_after_*` mostra quanto o heap cresceu sob
   carga. Um GC com folga **não devolve** memória ao sistema na hora: RSS alto depois da carga não é vazamento.
 - **Heap máximo da JVM.** A JVM 25 é *container-aware*: sem configuração, usa `-XX:MaxRAMPercentage=25`, ou seja,
