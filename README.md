@@ -869,8 +869,21 @@ reflection nem dicionário de configuração no caminho.
   docker compose logs app | grep "Memory: max heap"
   ```
 
+  No CI (container com `cpus: "2"` e `mem_limit: 1g`) a linha saiu assim:
+
+  ```text
+  Memory: max heap = 778502144 bytes (742 MiB), GC = [Copy, MarkSweepCompact], availableProcessors = 2
+  ```
+
+  Repare no **coletor**: `Copy` + `MarkSweepCompact` é o **SerialGC**, não o G1. A ergonomia da JVM só considera a
+  máquina "classe servidor" (e escolhe o G1) com pelo menos 2 CPUs **e** 1792 MB de memória; com 1 GB de limite, cai
+  no Serial, que coleta com uma thread só e pausa a aplicação inteira. No runner sem limite (4 CPUs, 16 GB) o mesmo
+  app subiu com G1 e 3996 MiB de heap. Para fixar o G1 no container: `-XX:+UseG1GC` no `JAVA_TOOL_OPTIONS`. Não
+  mexemos (é o padrão que a série vem medindo desde o post #1), mas isso pesa na latência sob carga e no RSS.
+
   Um teto maior deixa o GC coletar menos vezes e, portanto, o RSS subir mais sob carga: é configuração do runtime,
-  não custo do mapper. No .NET, o Server GC com **DATAS** (padrão desde o .NET 9) ajusta o heap dinamicamente.
+  não custo do mapper. No .NET, o Server GC com **DATAS** (padrão desde o .NET 9) ajusta o heap dinamicamente; no CI
+  ele subiu com Server GC e 768 MiB de heap disponível (75% do limite do container).
 
 ### Resultados
 
