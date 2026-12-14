@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.2.0</version>
+        <relativePath/> <!-- busca o parent no repositório remoto -->
+    </parent>
+
+    <groupId>br.com.leaosomogyi.lkd</groupId>
+    <artifactId>lkd-mapeamento-4-java</artifactId>
+    <version>0.0.1-SNAPSHOT</version>
+    <name>lkd-mapeamento-4-java</name>
+    <description>Mapeamento de objetos no Spring Boot 4 com MapStruct (código gerado em tempo de compilação, ConversionService, PATCH, projeção à mão) - série ASP.NET Core vs Spring Boot</description>
+
+    <licenses>
+        <license>
+            <name>MIT</name>
+            <url>https://opensource.org/licenses/MIT</url>
+        </license>
+    </licenses>
+
+    <properties>
+        <java.version>25</java.version>
+        <springdoc.version>3.2.1</springdoc.version>
+        <!-- O MapStruct NÃO está no BOM do Spring Boot: a versão é fixada aqui e usada nos DOIS lugares
+             (a dependência com as anotações e o processor no maven-compiler-plugin). -->
+        <mapstruct.version>1.6.3</mapstruct.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <dependencies>
+        <!-- Spring MVC (servlet) + Tomcat embarcado. No Boot 4 o starter "web" virou "webmvc" (Jackson 3 incluso). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+
+        <!-- Spring Data MongoDB (driver síncrono, MongoTemplate) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-mongodb</artifactId>
+        </dependency>
+
+        <!-- Bean Validation (Hibernate Validator) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+
+        <!-- /actuator/health -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+
+        <!-- MapStruct: SÓ as anotações (@Mapper, @Mapping...). Nada disso roda em runtime: o trabalho é do
+             processor, no javac. O jar final carrega as anotações e as classes *MapperImpl geradas. -->
+        <dependency>
+            <groupId>org.mapstruct</groupId>
+            <artifactId>mapstruct</artifactId>
+            <version>${mapstruct.version}</version>
+        </dependency>
+
+        <!-- Swagger UI + documento OpenAPI (fora do BOM do Boot, por isso a versão explícita) -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+            <version>${springdoc.version}</version>
+        </dependency>
+
+        <!-- Testes (JUnit 5, AssertJ, Mockito) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- No Boot 4 o @WebMvcTest/MockMvc auto-config mora em um módulo próprio -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <!-- Nome fixo do jar para simplificar o Dockerfile -->
+        <finalName>app</finalName>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <!-- PEGADINHA: com annotationProcessorPaths declarado, o javac recebe -processorpath e deixa
+                         de procurar processors no classpath. Todo processor do projeto precisa estar AQUI
+                         (ex.: se um dia entrar o spring-boot-configuration-processor, ele vem para esta lista).
+                         Sem o mapstruct-processor aqui, o projeto compila e o *MapperImpl simplesmente não existe:
+                         o erro só aparece ao subir o contexto ("No qualifying bean of type ...Mapper").
+                         Bônus do JDK 23+: processors achados só no classpath já não rodam por padrão. -->
+                    <annotationProcessorPaths>
+                        <path>
+                            <groupId>org.mapstruct</groupId>
+                            <artifactId>mapstruct-processor</artifactId>
+                            <version>${mapstruct.version}</version>
+                        </path>
+                    </annotationProcessorPaths>
+                    <compilerArgs>
+                        <!-- Sem data no @Generated: o código gerado fica estável entre builds (bom para diff e para o README). -->
+                        <arg>-Amapstruct.suppressGeneratorTimestamp=true</arg>
+                    </compilerArgs>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <!-- O Mockito se anexa como agente em tempo de execução; desde o JDK 21 isso gera
+                         warning (JEP 451). A flag deixa explícito que é intencional nos testes. -->
+                    <argLine>-XX:+EnableDynamicAgentLoading</argLine>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

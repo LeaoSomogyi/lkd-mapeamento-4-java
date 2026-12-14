@@ -1,0 +1,49 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: lkd-mapeamento-4-java
+  # Spring Boot 4: as propriedades de conexão saíram de spring.data.mongodb.* e foram para spring.mongodb.*
+  mongodb:
+    uri: ${MONGODB_URI:mongodb://localhost:27017/lkd}
+  data:
+    mongodb:
+      # O schema é o mesmo para Java e .NET: nenhum dos apps cria índices sozinho.
+      auto-index-creation: false
+  mvc:
+    problemdetails:
+      enabled: true
+  # JSON: nada de API estrita neste post (propriedade desconhecida é ignorada, padrão do Jackson 3).
+  # Acentos sem escape e enum como string (LOW_STOCK) já são o padrão do Jackson 3: nada a configurar.
+  jackson:
+    mapper:
+      # Ordem das propriedades = ordem de declaração do record (igual ao System.Text.Json). Só estética:
+      # o smoke compara o JSON por igualdade semântica.
+      sort-properties-alphabetically: false
+
+# Swagger/OpenAPI (padrão da série): mesmas rotas do repo .NET, habilitado sempre.
+springdoc:
+  api-docs:
+    path: /openapi/v1.json
+  swagger-ui:
+    path: /swagger
+  # Sem isto as respostas aparecem como "*/*" no documento (os controllers não declaram "produces").
+  default-produces-media-type: application/json
+
+app:
+  # Chave exigida em POST/PUT/PATCH/DELETE (header X-Api-Key). Sobrescreva com a env APP_API_KEY.
+  api-key: ${APP_API_KEY:lkd-demo-key}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+logging:
+  pattern:
+    # %X{correlationId} lê o MDC preenchido pelo CorrelationIdFilter
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %5p [%X{correlationId:--}] %-45.45logger{44} : %m%n"
+  level:
+    root: INFO
